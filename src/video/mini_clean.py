@@ -140,11 +140,6 @@ class GPT(nn.Module):
             x = block(x)
         return self.lm_head(self.ln_f(x))  # [B, T, V]
 
-    # nn.Module types model(x) as Any; checker-only, keep in step with forward
-    if TYPE_CHECKING:
-
-        def __call__(self, idx: Tensor) -> Tensor: ...
-
 
 def batch_loss(model: GPT, x: Tensor, y: Tensor) -> Tensor:
     B, T = x.shape
