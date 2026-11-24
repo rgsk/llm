@@ -35,7 +35,7 @@ def test_hooks_are_removed(model: GPT, idx: Tensor):
 def test_residual_is_sum_of_writes(model: GPT, idx: Tensor):
     cache = run_with_cache(model, idx)
     components = decompose(cache)
-    assert components.name == [
+    assert components.names == [
         "embed",
         "attn0",
         "ffn0",

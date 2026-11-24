@@ -37,7 +37,7 @@ Keep a namespace when the fields are generic words and need the prefix to make s
 
 ```python
 components = decompose(cache)
-components.name, components.stack  # `name`, `stack` alone don't say whose
+components.names, components.stack  # `names`, `stack` alone don't say whose
 ```
 
 ## 3. Protocol: once a namespace crosses a function boundary

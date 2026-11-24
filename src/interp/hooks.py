@@ -80,7 +80,7 @@ def decompose(cache: Cache) -> namespace:
     for i, (a, f) in enumerate(zip(cache.attn, cache.ffn, strict=True)):
         names += [f"attn{i}", f"ffn{i}"]
         parts += [a, f]
-    return namespace(name=names, stack=torch.stack(parts))  # stack [C, B, T, E]
+    return namespace(names=names, stack=torch.stack(parts))  # stack [C, B, T, E]
 
 
 if __name__ == "__main__":
@@ -96,9 +96,9 @@ if __name__ == "__main__":
         idx.shape,
         cache.final.shape,
         components.stack.shape,
-        components.name,
+        components.names,
         f"max |sum - final|: {(components.stack.sum(0) - cache.final).abs().max():.2e}",
-        f"write norms at last token: { ({n: round(v, 1) for n, v in zip(components.name, components.stack[:, 0, -1].norm(dim=-1).tolist())}) }",
+        f"write norms at last token: { ({n: round(v, 1) for n, v in zip(components.names, components.stack[:, 0, -1].norm(dim=-1).tolist())}) }",
         f"final norm at last token: {cache.final[0, -1].norm():.1f}",
         f"prediction: {tok.decode([int(cache.logits[0, -1].argmax())])!r}",
     )
