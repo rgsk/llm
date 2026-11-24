@@ -27,7 +27,7 @@ build-backend = "hatchling.build"
 # `uv sync` installs the project editable, and this puts these folders on every interpreter's sys.path
 # (a .pth in .venv): scripts, Alt+R, uv run, Jupyter kernels, the debugger and pytest all find
 # `utils`, `tokenizer` and friends from anywhere, as the checker does
-dev-mode-dirs = ["src", "src/video", "src/scratch"]
+dev-mode-dirs = ["src", "src/video", "src/scratch", "src/interp"]
 
 [tool.hatch.build.targets.wheel]
 bypass-selection = true  # nothing to package: the install is only for the paths above
@@ -48,7 +48,7 @@ dev = [
 [tool.ruff]
 # the folders whose modules are first-party, so imports from them sort together (I001), as dev-mode-dirs
 # makes them importable; keep the two lists in step
-src = ["src", "src/video", "src/scratch"]
+src = ["src", "src/video", "src/scratch", "src/interp"]
 
 [tool.pytest.ini_options]
 # registering the mark silences the unknown-mark warning; --strict-markers is
@@ -59,3 +59,5 @@ markers = ["slow: seconds, not milliseconds -- skip with -m 'not slow'"]
 
 [tool.basedpyright]
 typeCheckingMode = "off"
+# src/interp imports src/video's modules; src/tokenizer.py would shadow src/video/tokenizer.py
+executionEnvironments = [{ root = "src/interp", extraPaths = ["src/video"] }]

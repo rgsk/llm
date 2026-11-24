@@ -13,6 +13,7 @@ artifacts/
 data/tinystories*.txt
 rough.ipynb
 prac.ipynb
+scratch.py
 wandb/
 temp/
 practice.ipynb
