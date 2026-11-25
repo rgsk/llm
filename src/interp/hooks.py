@@ -8,12 +8,14 @@ from typing import Protocol
 # src/tokenizer.py shadows src/video/tokenizer.py on the shared path; src/video wins here
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "video"))
 
+import numpy as np
 import torch
 from torch import Tensor
 
 from backend import USE_TORCH
 from checkpoint import latest_ckpt, load_checkpoint
 from gpt import GPT
+from paths import DATA_ROOT
 from tokenizer import OurBPETokenizer, tokenizer_for
 
 assert USE_TORCH, "hooks need torch's nn.Module (VIDEO_BACKEND=torch)"
@@ -23,6 +25,14 @@ def load_tinystories(device: str = "cuda") -> tuple[GPT, OurBPETokenizer]:
     """The 27M TinyStories base, in eval mode, with its tokenizer."""
     model, _ = load_checkpoint(latest_ckpt("tinystories"), device)
     return model.eval(), tokenizer_for("tinystories_eot")
+
+
+def val_rows(n: int, T: int = 512, device: str = "cuda") -> Tensor:
+    """The first n * (T + 1) TinyStories val tokens as rows [n, T + 1]: inputs [:, :-1], targets
+    [:, 1:]. Rows run across story boundaries, as in pretraining."""
+    val = np.fromfile(DATA_ROOT / "tinystories_eot" / "val.bin", dtype=np.uint16)
+    rows = val[: n * (T + 1)].astype(np.int64).reshape(n, T + 1)
+    return torch.from_numpy(rows).to(device)
 
 
 class Cache(Protocol):  # what run_with_cache returns

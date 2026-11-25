@@ -26,3 +26,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "video"))
 import torch  # noqa: E402
 # RUF100 Unused `noqa` directive (non-enabled: `E402`)
 ```
+
+## 2. Before adding cells to a notebook, delete empty code cells
+
+Shift+Enter on the last cell runs it and leaves a blank cell below. Cells appended after it would
+sit behind a stray gap, so drop every code cell whose source is blank first:
+
+```python
+nb["cells"] = [c for c in nb["cells"] if not (c["cell_type"] == "code" and not "".join(c["source"]).strip())]
+```

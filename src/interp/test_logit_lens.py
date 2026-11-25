@@ -1,9 +1,10 @@
 import pytest
 import torch
+import torch.nn.functional as F
 from torch import Tensor
 
 from hooks import GPT, run_with_cache  # hooks puts src/video on the path
-from logit_lens import logit_lens
+from logit_lens import lens_stats, logit_lens
 
 
 @pytest.fixture
@@ -36,3 +37,13 @@ def test_first_lens_unembeds_the_embedding(model: GPT, idx: Tensor):
     cache = run_with_cache(model, idx)
     expected = model.lm_head(model.ln_f(cache.embed))
     torch.testing.assert_close(logit_lens(model, cache).logits[0], expected)
+
+
+def test_stats_at_the_last_write_are_the_real_output(model: GPT):
+    rows = torch.randint(0, 64, (4, 11))  # [N, T + 1]
+    stats = lens_stats(model, rows, batch=2)
+    assert stats.agree[-1] == 1  # the last lens is the output, so it agrees with itself
+    assert abs(stats.kl[-1]) < 1e-5
+    real = F.cross_entropy(model(rows[:, :-1]).flatten(0, 1), rows[:, 1:].flatten())
+    torch.testing.assert_close(stats.loss[-1], real)
+    assert stats.rise[0].isnan() and stats.agree.shape == (7,)
