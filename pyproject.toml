@@ -59,5 +59,7 @@ markers = ["slow: seconds, not milliseconds -- skip with -m 'not slow'"]
 
 [tool.basedpyright]
 typeCheckingMode = "off"
+strictListInference = true   # also strictSetInference / strictDictionaryInference if wanted
+
 # src/interp imports src/video's modules; src/tokenizer.py would shadow src/video/tokenizer.py
 executionEnvironments = [{ root = "src/interp", extraPaths = ["src/video"] }]

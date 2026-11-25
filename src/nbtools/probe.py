@@ -26,6 +26,7 @@
 import ast
 import os
 import sys
+from dataclasses import dataclass
 
 import executing
 
@@ -43,6 +44,17 @@ STYLES = {
     "F": ("\033[36m", "\033[36m"),  # cyan expr and =
 }
 STYLE = os.environ.get("SHOW_STYLE", "A")
+
+
+@dataclass
+class Label:
+    name: str
+    value: object
+
+
+def label(name: str, value: object) -> Label:
+    # show(label("rise", x)) prints `rise : x`: a name of your own, at any position among the args
+    return Label(name, value)
 
 
 def paint(text: str, code: str) -> str:
@@ -68,14 +80,18 @@ def show(*values):
     else:
         args = ex.node.args
     for arg, value in zip(args, values, strict=True):
-        if arg is not None and is_literal(arg):
+        sep = "="
+        if isinstance(value, Label):
+            name, value, sep = value.name, value.value, ":"
+        elif arg is not None and is_literal(arg):
             print(value)
             continue
-        # each argument's text as written (ast.unparse would respace it: 7/4 -> 7 / 4)
-        name = "?" if arg is None else ast.get_source_segment(ex.source.text, arg)
+        else:
+            # each argument's text as written (ast.unparse would respace it: 7/4 -> 7 / 4)
+            name = "?" if arg is None else ast.get_source_segment(ex.source.text, arg)
         text = repr(value)
         expr, eq = STYLES[STYLE] if color_on() else ("", "")
-        label = f"{paint(name, expr)} {paint('=', eq)}"
+        label = f"{paint(name, expr)} {paint(sep, eq)}"
         print(label + ("\n" if "\n" in text else " ") + text)
 
 

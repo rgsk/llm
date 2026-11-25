@@ -4,7 +4,7 @@ from types import SimpleNamespace as namespace
 from typing import Protocol
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
 from hooks import (
     GPT,
@@ -23,10 +23,13 @@ class Lens(Protocol):  # what logit_lens returns
 
 
 @torch.no_grad()
-def logit_lens(model: GPT, cache: Cache) -> Lens:
-    """Logits from the residual after each write: embed, +attn0, +ffn0, ..., +ffn{L-1}."""
+def logit_lens(model: GPT, cache: Cache, maps: nn.ModuleList | None = None) -> Lens:
+    """Logits from the residual after each write: embed, +attn0, +ffn0, ..., +ffn{L-1}.
+    With maps (fit_tuned_lens), each residual h is first moved to h + maps[c](h): the tuned lens."""
     components = decompose(cache)
     resid = components.stack.cumsum(0)  # [C, B, T, E]; resid[-1] is the final residual
+    if maps is not None:
+        resid = torch.stack([h + m(h) for h, m in zip(resid, maps, strict=True)])
     # the same ln_f + lm_head the real output goes through
     return namespace(names=components.names, logits=model.lm_head(model.ln_f(resid)))
 
@@ -54,7 +57,9 @@ class LensStats(Protocol):  # what lens_stats returns; each field [C] except nam
 
 
 @torch.no_grad()
-def lens_stats(model: GPT, rows: Tensor, batch: int = 4) -> LensStats:
+def lens_stats(
+    model: GPT, rows: Tensor, batch: int = 4, maps: nn.ModuleList | None = None
+) -> LensStats:
     """Per write, the mean over every position of rows [N, T + 1] (see hooks.val_rows):
     agree  the lens's top-1 is the final top-1
     kl     KL(final || lens) in nats: how far the lens's distribution still is from the output
@@ -64,10 +69,11 @@ def lens_stats(model: GPT, rows: Tensor, batch: int = 4) -> LensStats:
     agree, kl, loss, rise = [], [], [], []
     for i in range(0, len(rows), batch):
         x, y = rows[i : i + batch, :-1], rows[i : i + batch, 1:]
-        lens = logit_lens(model, run_with_cache(model, x))
+        cache = run_with_cache(model, x)
+        lens = logit_lens(model, cache, maps)
         logp = lens.logits.log_softmax(-1)  # [C, B, T, V]
         C = len(logp)
-        final = logp[-1]  # [B, T, V]
+        final = cache.logits.log_softmax(-1)  # [B, T, V]; == logp[-1] without maps
         top = final.argmax(-1, keepdim=True)  # [B, T, 1]
         p_top = logp.gather(-1, top.expand(C, -1, -1, -1)).squeeze(-1)  # [C, B, T]
         p_real = logp.gather(-1, y[..., None].expand(C, -1, -1, -1)).squeeze(-1)
@@ -92,6 +98,62 @@ def show_stats(stats: LensStats) -> None:
             f"{name:>6}  agree={stats.agree[j]:.2f}  kl={stats.kl[j]:5.2f}"
             f"  loss={stats.loss[j]:5.2f}  rise={stats.rise[j]:.2f}"
         )
+
+
+@torch.no_grad()
+def collect(model: GPT, rows: Tensor, batch: int = 4) -> tuple[Tensor, Tensor]:
+    """Every position of rows [N, T + 1]: the residual after each write [C, P, E] and the
+    final log-probs [P, V], with P = N * T positions."""
+    T = rows.shape[1] - 1
+    C, E, V = (
+        2 * len(model.blocks) + 1,
+        model.ln_f.weight.shape[0],
+        model.lm_head.out_features,
+    )
+    # filled in place: a list + torch.cat would hold everything twice at the end
+    resid = rows.new_empty(C, len(rows) * T, E, dtype=torch.float32)
+    final = rows.new_empty(len(rows) * T, V, dtype=torch.float32)
+    for i in range(0, len(rows), batch):
+        cache = run_with_cache(model, rows[i : i + batch, :-1])
+        n = len(cache.logits) * T  # positions in this batch
+        resid[:, i * T : i * T + n] = decompose(cache).stack.cumsum(0).flatten(1, 2)
+        final[i * T : i * T + n] = cache.logits.flatten(0, 1).log_softmax(-1)
+    return resid, final
+
+
+def fit_tuned_lens(
+    model: GPT, rows: Tensor, steps: int = 300, lr: float = 1e-3, bs: int = 1024
+) -> nn.ModuleList:
+    """One affine map per write, h -> h + W h + b, trained so that lm_head(ln_f(.)) matches the
+    final output: the loss is KL(final || tuned lens), summed over writes. W and b start at 0,
+    so before training it is exactly the plain lens."""
+    resid, final = collect(model, rows)
+    C, P, E = resid.shape
+    maps = nn.ModuleList(nn.Linear(E, E) for _ in range(C)).to(resid.device)
+    for m in maps:
+        nn.init.zeros_(m.weight)
+        nn.init.zeros_(m.bias)
+    opt = torch.optim.Adam(maps.parameters(), lr=lr)
+    frozen = [p.requires_grad for p in model.parameters()]
+    model.requires_grad_(False)  # gradients go to the maps only, never into the model
+    try:
+        for _ in range(steps):
+            i = torch.randint(0, P, (bs,), device=resid.device)
+            target = final[i]  # [bs, V]
+            loss = 0.0
+            # not the last write: it is the output, so its map must stay 0. Its gradient is ~0,
+            # but Adam rescales even tiny gradients to full-size steps and it would drift
+            for c in range(C - 1):
+                h = resid[c, i]  # [bs, E]
+                logp = model.lm_head(model.ln_f(h + maps[c](h))).log_softmax(-1)
+                loss = loss + (target.exp() * (target - logp)).sum(-1).mean()
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+    finally:
+        for p, g in zip(model.parameters(), frozen, strict=True):
+            p.requires_grad_(g)
+    return maps.eval()
 
 
 if __name__ == "__main__":

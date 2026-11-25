@@ -9,7 +9,7 @@
    "know" the next token?
    *([02_logit_lens.ipynb](02_logit_lens.ipynb): part 1 one-prompt reading, done; part 2
    stats over many positions, done, with
-   [02a_lens_stats.ipynb](02a_lens_stats.ipynb) taking `lens_stats` apart step by step, KL from scratch; part 3 where the lens fails, in review, with
+   [02a_lens_stats.ipynb](02a_lens_stats.ipynb) taking `lens_stats` apart step by step, KL from scratch; part 3 where the lens fails (3a temperature, 3b tuned lens), in review, with
    [02b_temperature.ipynb](02b_temperature.ipynb): temperature from scratch, and why `embed`'s best T
    is no better than uniform)*
 3. **Direct logit attribution.** Because of the sum, you can split one logit into per-layer and
