@@ -97,12 +97,15 @@ A dataclass is for something with its own identity, built in several places acro
 (`GPTConfig`, a saved results record). A bundle that a dict would otherwise hold, and that grows
 as the code grows (`Cache` gains attention patterns later), is a namespace + Protocol.
 
-## 5. Annotate what a namespace is built from
+## 5. Type what a namespace is built from
 
-The fork types a field from the value that goes in. An untyped dict gives untyped fields:
+The fork types a field from the value that goes in. An untyped dict gives untyped fields, so
+say what an empty container will hold. A shape comment does it, written the way Python writes
+the value (`[[S]]` a list, `{str: [S]}` a dict), with no annotation needed:
 
 ```python
-acts: dict[str, Tensor] = {}  # without the annotation, cache.attn is `list`, not `list[Tensor]`
+acts = {}  # {str: [B, T, E]}   without it, cache.attn is `list`, not `list[Tensor[B, T, E]]`
+norms = []  # [[C]]
 ...
 return namespace(attn=[acts[f"attn{i}"] for i in range(n)], ...)
 ```

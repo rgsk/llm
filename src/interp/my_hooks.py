@@ -31,14 +31,14 @@ def val_rows(n: int, T: int = 512, device: str = "cuda") -> Tensor:
 class Cache(Protocol):
     logits: Tensor  # [B, T, V]
     embed: Tensor  # [B, T, E]
-    attn: list[Tensor]  # each [B, T, E]
-    ffn: list[Tensor]  # each [B, T, E]
+    attn: list[Tensor]  # [[B, T, E]]
+    ffn: list[Tensor]  # [[B, T, E]]
     final: Tensor  # [B, T, E]
 
 
 @torch.no_grad()
 def run_with_cache(model: GPT, idx: Tensor) -> Cache:
-    acts: dict[str, Tensor] = {}  # each [B, T, E]
+    acts = {}  # {str: [B, T, E]}
 
     def save_out(name):
         def hook(module, args, out):
