@@ -27,5 +27,6 @@
     "notebook.codeActionsOnSave": {
         "notebook.source.fixAll": "never",
         "notebook.source.organizeImports": "explicit"
-    }
+    },
+    "rgsk.redundantShapes.enabled": false
 }
