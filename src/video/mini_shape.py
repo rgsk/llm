@@ -1,16 +1,18 @@
 """Mini GPT on characters.
 
 dims:
-    B = batch_size   batch size
-    T = block_size   context length
-    E = n_embed      embedding size
-    V = vocab_size   tokens in the vocabulary
-    nh = n_head      attention heads
-    hs = E/nh        head size
+    B = batch_size          batch size
+    T = block_size          context length
+    E = n_embed             embedding size
+    V = vocab_size          tokens in the vocabulary
+    nh = n_head             attention heads
+    hs = head_size = E/nh   head size
+    L = n_layer             transformer blocks
 """
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Literal
 
 import torch
 import torch.nn.functional as F
@@ -73,14 +75,113 @@ class FlashAttention(nn.Module):
     def forward(self, x: Tensor) -> Tensor:
         # x: [B, T, E]
         # out: [?]
+        q, k, v = rearrange(
+            self.qkv(x), "b t (three nh hs) -> three b nh t hs", three=3, nh=self.n_head
+        )  # [?]
+        out = F.scaled_dot_product_attention(q, k, v, is_causal=True)  # [?]
+        out = rearrange(out, "b nh t hs -> b t (nh hs)")  # [?]
+        return self.proj(out)  # [?]
+
+
+class Head(nn.Module):
+    """One attention head, causal."""
+
+    tril: Tensor
+
+    def __init__(self, *, block_size: int, n_embed: int, head_size: int):
+        super().__init__()
+        self.head_size = head_size
+        self.key = nn.Linear(n_embed, head_size, bias=False)
+        self.query = nn.Linear(n_embed, head_size, bias=False)
+        self.value = nn.Linear(n_embed, head_size, bias=False)
+        self.register_buffer(
+            "tril", torch.tril(torch.ones(block_size, block_size)), persistent=False
+        )
+
+    def forward(self, x: Tensor) -> Tensor:
+        # x: [B, T, E]
+        # out: [?]
+        B, T, E = x.shape
+        q = self.query(x)  # [?]
+        k = self.key(x)  # [?]
+        scores = q @ rearrange(k, "b t hs -> b hs t") * self.head_size**-0.5  # [?]
+        scores = scores.masked_fill(self.tril[:T, :T] == 0, float("-inf"))
+        w = F.softmax(scores, dim=-1)  # [?]
+        v = self.value(x)  # [?]
+        return w @ v  # [?]
+
+
+class MultiHeadAttention(nn.Module):
+    """n_head separate Heads, concatenated."""
+
+    def __init__(self, *, block_size: int, n_embed: int, n_head: int):
+        super().__init__()
+        assert n_embed % n_head == 0, "n_embed must divide by n_head"
+        head_size = n_embed // n_head
+        self.heads = nn.ModuleList(
+            [
+                Head(block_size=block_size, n_embed=n_embed, head_size=head_size)
+                for _ in range(n_head)
+            ]
+        )
+        self.proj = ResidualProj(n_embed, n_embed)
+
+    def forward(self, x: Tensor) -> Tensor:
+        # x: [B, T, E]
+        # out: [?]
+        out = torch.cat([h(x) for h in self.heads], dim=-1)  # [?]
+        return self.proj(out)  # [?]
+
+
+class CausalSelfAttention(nn.Module):
+    """All heads in one batched matmul, with an explicit causal mask."""
+
+    tril: Tensor
+
+    def __init__(self, *, block_size: int, n_embed: int, n_head: int):
+        super().__init__()
+        assert n_embed % n_head == 0
+        self.n_head = n_head
+        self.head_size = n_embed // n_head
+        self.qkv = nn.Linear(n_embed, 3 * n_embed, bias=False)
+        self.proj = ResidualProj(n_embed, n_embed)
+        self.register_buffer(
+            "tril", torch.tril(torch.ones(block_size, block_size)), persistent=False
+        )
+
+    def forward(self, x: Tensor) -> Tensor:
+        # x: [B, T, E]
+        # out: [?]
+        B, T, E = x.shape
+        hs = self.head_size
         qkv = self.qkv(x)  # [?]
         qkv = rearrange(qkv, "b t (three e) -> three b t e", three=3)  # [?]
         q, k, v = (
             rearrange(t, "b t (nh hs) -> b nh t hs", nh=self.n_head) for t in qkv
         )  # [?]
-        out = F.scaled_dot_product_attention(q, k, v, is_causal=True)  # [?]
+        scores = q @ rearrange(k, "b nh t hs -> b nh hs t") * hs**-0.5  # [?]
+        scores = scores.masked_fill(self.tril[:T, :T] == 0, float("-inf"))
+        w = F.softmax(scores, dim=-1)  # [?]
+        out = w @ v  # [?]
         out = rearrange(out, "b nh t hs -> b t (nh hs)")  # [?]
         return self.proj(out)  # [?]
+
+
+Attention = Literal["flash", "csa", "mha"]
+
+
+def make_attention(kind: Attention, *, block_size: int, n_embed: int, n_head: int):
+    match kind:
+        case "flash":
+            return FlashAttention(n_embed=n_embed, n_head=n_head)
+        case "csa":
+            return CausalSelfAttention(
+                block_size=block_size, n_embed=n_embed, n_head=n_head
+            )
+        case "mha":
+            return MultiHeadAttention(
+                block_size=block_size, n_embed=n_embed, n_head=n_head
+            )
 
 
 class FeedForward(nn.Module):
@@ -99,11 +200,20 @@ class FeedForward(nn.Module):
 
 
 class Block(nn.Module):
-    def __init__(self, *, n_embed: int, n_head: int):
+    def __init__(
+        self,
+        *,
+        block_size: int,
+        n_embed: int,
+        n_head: int,
+        attention: Attention = "flash",
+    ):
         super().__init__()
         self.ln1 = nn.LayerNorm(n_embed)
         self.ln2 = nn.LayerNorm(n_embed)
-        self.attn = FlashAttention(n_embed=n_embed, n_head=n_head)
+        self.attn = make_attention(
+            attention, block_size=block_size, n_embed=n_embed, n_head=n_head
+        )
         self.ffwd = FeedForward(n_embed=n_embed)
 
     def forward(self, x: Tensor) -> Tensor:
@@ -121,6 +231,7 @@ class GPTConfig:
     n_head: int
     n_layer: int
     vocab_size: int = tok.vocab_size
+    attention: Attention = "flash"
 
 
 @dataclass
@@ -140,7 +251,15 @@ class GPT(nn.Module):
         self.token_embedding_table = nn.Embedding(cfg.vocab_size, cfg.n_embed)
         self.position_embedding_table = nn.Embedding(cfg.block_size, cfg.n_embed)
         self.blocks = nn.ModuleList(
-            [Block(n_embed=cfg.n_embed, n_head=cfg.n_head) for _ in range(cfg.n_layer)]
+            [
+                Block(
+                    block_size=cfg.block_size,
+                    n_embed=cfg.n_embed,
+                    n_head=cfg.n_head,
+                    attention=cfg.attention,
+                )
+                for _ in range(cfg.n_layer)
+            ]
         )
         self.ln_f = nn.LayerNorm(cfg.n_embed)
         self.lm_head = nn.Linear(cfg.n_embed, cfg.vocab_size, bias=False)
@@ -162,7 +281,7 @@ class GPT(nn.Module):
     def forward(self, idx: Tensor) -> Tensor:
         # idx: [B, T]
         # out: [?]
-        _, T = idx.shape
+        B, T = idx.shape
         x = self.token_embedding_table(idx)  # [?]
         pos = self.position_embedding_table(torch.arange(T, device=idx.device))  # [?]
         x = x + pos
