@@ -86,8 +86,6 @@ class FlashAttention(nn.Module):
 class Head(nn.Module):
     """One attention head, causal."""
 
-    tril: Tensor
-
     def __init__(self, *, block_size: int, n_embed: int, head_size: int):
         super().__init__()
         self.head_size = head_size
@@ -95,7 +93,9 @@ class Head(nn.Module):
         self.query = nn.Linear(n_embed, head_size, bias=False)
         self.value = nn.Linear(n_embed, head_size, bias=False)
         self.register_buffer(
-            "tril", torch.tril(torch.ones(block_size, block_size)), persistent=False
+            "tril",
+            torch.tril(torch.ones(block_size, block_size, dtype=torch.bool)),
+            persistent=False,
         )
 
     def forward(self, x: Tensor) -> Tensor:
@@ -105,7 +105,7 @@ class Head(nn.Module):
         q = self.query(x)  # [?]
         k = self.key(x)  # [?]
         scores = q @ rearrange(k, "b t hs -> b hs t") * self.head_size**-0.5  # [?]
-        scores = scores.masked_fill(self.tril[:T, :T] == 0, float("-inf"))
+        scores = scores.masked_fill(~self.tril[:T, :T], float("-inf"))  # [?]
         w = F.softmax(scores, dim=-1)  # [?]
         v = self.value(x)  # [?]
         return w @ v  # [?]
@@ -136,8 +136,6 @@ class MultiHeadAttention(nn.Module):
 class CausalSelfAttention(nn.Module):
     """All heads in one batched matmul, with an explicit causal mask."""
 
-    tril: Tensor
-
     def __init__(self, *, block_size: int, n_embed: int, n_head: int):
         super().__init__()
         assert n_embed % n_head == 0
@@ -146,7 +144,9 @@ class CausalSelfAttention(nn.Module):
         self.qkv = nn.Linear(n_embed, 3 * n_embed, bias=False)
         self.proj = ResidualProj(n_embed, n_embed)
         self.register_buffer(
-            "tril", torch.tril(torch.ones(block_size, block_size)), persistent=False
+            "tril",
+            torch.tril(torch.ones(block_size, block_size, dtype=torch.bool)),
+            persistent=False,
         )
 
     def forward(self, x: Tensor) -> Tensor:
@@ -160,7 +160,7 @@ class CausalSelfAttention(nn.Module):
             rearrange(t, "b t (nh hs) -> b nh t hs", nh=self.n_head) for t in qkv
         )  # [?]
         scores = q @ rearrange(k, "b nh t hs -> b nh hs t") * hs**-0.5  # [?]
-        scores = scores.masked_fill(self.tril[:T, :T] == 0, float("-inf"))
+        scores = scores.masked_fill(~self.tril[:T, :T], float("-inf"))  # [?]
         w = F.softmax(scores, dim=-1)  # [?]
         out = w @ v  # [?]
         out = rearrange(out, "b nh t hs -> b t (nh hs)")  # [?]
