@@ -52,7 +52,7 @@ train_data, val_data = data[:n], data[n:]
 
 
 def get_batch(d: Tensor, *, batch_size: int, block_size: int) -> tuple[Tensor, Tensor]:
-    # d: [N]
+    # d: long[N]
     # out: x, y [?]
     ix = torch.randint(len(d) - block_size, (batch_size,))  # [?]
     x = torch.stack([d[i : i + block_size] for i in ix])  # [B, T]
@@ -279,7 +279,7 @@ class GPT(nn.Module):
                 module.weight.normal_(mean=0.0, std=0.02)
 
     def forward(self, idx: Tensor) -> Tensor:
-        # idx: [B, T]
+        # idx: long[B, T]
         # out: [?]
         B, T = idx.shape
         x = self.token_embedding_table(idx)  # [?]
@@ -292,8 +292,8 @@ class GPT(nn.Module):
 
 def batch_loss(
     model: GPT,
-    x: Tensor,  # [B, T]
-    y: Tensor,  # [B, T]
+    x: Tensor,  # long[B, T]
+    y: Tensor,  # long[B, T]
 ) -> Tensor:  # [?]
     B, T = x.shape
     logits = model(x)  # [?]
@@ -361,7 +361,7 @@ def train(model: GPT, cfg: TrainConfig):
 @torch.no_grad()
 def generate(
     model: GPT,
-    idx: Tensor,  # [B, T]
+    idx: Tensor,  # long[B, T]
     *,
     max_new_tokens: int,
 ) -> Tensor:  # [?]

@@ -22,11 +22,8 @@ if __name__ == "__main__":
     agree = hits.float().mean((1, 2, 3))  # [?]
 
     def per_layer(
-        t: Tensor,
+        t: Tensor,  # [C]
     ):
-        """
-        t: [C]
-        """
         return {n: round(float(v), 2) for n, v in zip(lens.names, t)}
 
     show(
