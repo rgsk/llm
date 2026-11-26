@@ -5,7 +5,7 @@
     "python.testing.pytestEnabled": true,
     "python.testing.unittestEnabled": false,
     "python.testing.pytestArgs": [
-        "tests",
+        "src",
         // don't swallow print() from passing tests
         "-rP"
     ],
@@ -28,5 +28,5 @@
         "notebook.source.fixAll": "never",
         "notebook.source.organizeImports": "explicit"
     },
-    "rgsk.redundantShapes.enabled": false
+    "rgsk.redundantShapes.enabled": true
 }

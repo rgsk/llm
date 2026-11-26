@@ -12,6 +12,8 @@
 #     hello
 #     [1, 2]
 #     3 rows
+#     show(f'`max err`: {e:.2e}')  # `...` in a literal string is coloured like a name
+#     max err: 1.91e-05
 #
 # The `name =` part is coloured where it renders (a terminal, Jupyter); not into files/logs, or
 # with NO_COLOR set. STYLE picks the look; SHOW_STYLE=B overrides it for one run.
@@ -25,6 +27,7 @@
 
 import ast
 import os
+import re
 import sys
 from dataclasses import dataclass
 
@@ -84,7 +87,7 @@ def show(*values):
         if isinstance(value, Label):
             name, value, sep = value.name, value.value, ":"
         elif arg is not None and is_literal(arg):
-            print(value)
+            print(ticks(value) if isinstance(value, str) else value)
             continue
         else:
             # each argument's text as written (ast.unparse would respace it: 7/4 -> 7 / 4)
@@ -93,6 +96,14 @@ def show(*values):
         expr, eq = STYLES[STYLE] if color_on() else ("", "")
         label = f"{paint(name, expr)} {paint(sep, eq)}"
         print(label + ("\n" if "\n" in text else " ") + text)
+
+
+def ticks(text: str) -> str:
+    # `name` in a literal string paints like a name (backticks dropped); kept as is without colour
+    expr = STYLES[STYLE][0]
+    if not color_on() or not expr:
+        return text
+    return re.sub(r"`([^`\n]+)`", lambda m: paint(m[1], expr), text)
 
 
 def is_literal(node: ast.expr) -> bool:
