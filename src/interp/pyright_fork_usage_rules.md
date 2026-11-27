@@ -110,6 +110,15 @@ norms = []  # [[C]]
 return namespace(attn=[acts[f"attn{i}"] for i in range(n)], ...)
 ```
 
+On a tuple (several names, a returned tuple, `out:`), `each` gives every element one shape; a
+plain shape there does nothing. Different shapes are listed one per element:
+
+```python
+agree, kl = [], []  # each [[C]]
+x, y = rows[:, :-1], rows[:, 1:]  # each long[B, T]
+# out: x, y long[B, T+1], long[B, T]
+```
+
 ## 6. Annotate params and returns, tests included
 
 ```python

@@ -38,6 +38,7 @@ class Cache(Protocol):
 
 @torch.no_grad()
 def run_with_cache(model: GPT, idx: Tensor) -> Cache:
+    # idx: long[B, T]
     acts = {}  # {str: [B, T, E]}
 
     def save_out(name):
