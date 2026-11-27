@@ -98,6 +98,66 @@ def show_stats(stats: LensStats) -> None:
         )
 
 
+@torch.no_grad()
+def collect(model: GPT, rows: Tensor, batch: int = 4) -> tuple[Tensor, Tensor]:
+    # rows: long[n, T + 1]
+    # out: resid, final [?]
+    T = rows.shape[1] - 1
+    C, E, V = (
+        2 * len(model.blocks) + 1,
+        int(model.ln_f.weight.shape[0]),
+        model.lm_head.out_features,
+    )
+    # filled in place: a list + torch.cat would hold everything twice at the end
+    resid = rows.new_empty(C, len(rows) * T, E, dtype=torch.float32)  # [C, P, E]
+    final = rows.new_empty(len(rows) * T, V, dtype=torch.float32)  # [P, V]
+    for i in range(0, len(rows), batch):
+        cache = run_with_cache(model, rows[i : i + batch, :-1])
+        p = len(cache.logits) * T  # positions in this batch
+        resid[:, i * T : i * T + p] = decompose(cache).stack.cumsum(0).flatten(1, 2)
+        final[i * T : i * T + p] = cache.logits.flatten(0, 1).log_softmax(-1)
+    return resid, final  # [?]
+
+
+def fit_tuned_lens(
+    model: GPT, rows: Tensor, steps: int = 300, lr: float = 1e-3, bs: int = 1024
+) -> nn.ModuleList:
+    # rows: long[n, T + 1]
+    """One affine map per write, h -> h + W h + b, trained so that lm_head(ln_f(.)) matches the
+    final output: the loss is KL(final || tuned lens), summed over writes. W and b start at 0,
+    so before training it is exactly the plain lens."""
+
+    resid, final = collect(model, rows)  # [?]
+    C, P, E = resid.shape
+    maps = nn.ModuleList(nn.Linear(E, E) for _ in range(C)).to(resid.device)
+    for m in maps:
+        nn.init.zeros_(m.weight)
+        nn.init.zeros_(m.bias)
+    opt = torch.optim.Adam(maps.parameters(), lr=lr)
+    frozen = [p.requires_grad for p in model.parameters()]
+    model.requires_grad_(False)  # gradients go to the maps only, never into the model
+    try:
+        for _ in range(steps):
+            i = torch.randint(0, P, (bs,), device=resid.device)
+            target = final[i]  # [?]
+            loss = 0.0
+            # not the last write: it is the output, so its map must stay 0. Its gradient is ~0,
+            # but Adam rescales even tiny gradients to full-size steps and it would drift
+            for c in range(C - 1):
+                h = resid[c, i]  # [?]
+                logp = model.lm_head(model.ln_f(h + maps[c](h))).log_softmax(
+                    -1
+                )  # [bs, V]
+                loss = loss + (target.exp() * (target - logp)).sum(-1).mean()
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+    finally:
+        for p, g in zip(model.parameters(), frozen, strict=True):
+            p.requires_grad_(g)
+    return maps.eval()
+
+
 def demo_lens():
     model, tok = load_tinystories()
     print("\n=== one prompt ===")
@@ -124,7 +184,7 @@ def demo_lens_stats_derivation():
     model, _ = load_tinystories()
     B = 2
     T = 6
-    rows = val_rows(B, T=T)  # long[B, T+1]
+    rows = val_rows(B, T=T)  # [?]
     x, y = rows[:, :-1], rows[:, 1:]  # [?]
     lens = logit_lens(model, run_with_cache(model, x))
     C = len(lens.logits)
